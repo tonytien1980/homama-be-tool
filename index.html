@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>團購訂單小幫手 (老闆專用)</title>
+    <!-- 載入 Tailwind CSS (樣式) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 Vue 3 (邏輯) -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+</head>
+<body class="bg-gray-800 min-h-screen p-4 font-sans">
+
+    <div id="app" class="max-w-2xl mx-auto">
+        
+        <!-- 標題與狀態 -->
+        <div class="text-white mb-6 flex justify-between items-end">
+            <div>
+                <h1 class="text-2xl font-bold">📋 訂單快速歸檔</h1>
+                <p class="text-gray-400 text-sm">ERP v1.0</p>
+            </div>
+            <div class="text-right">
+                <!-- 顯示連線狀態 -->
+                <span class="text-xs bg-green-600 px-2 py-1 rounded text-white" v-if="apiUrl && !apiUrl.includes('請填入')">已連線後台</span>
+                <span class="text-xs bg-red-600 px-2 py-1 rounded text-white" v-else>⚠️ 未設定 API</span>
+            </div>
+        </div>
+
+        <!-- 步驟 1：輸入區 -->
+        <div class="bg-white rounded-xl shadow-lg p-6 mb-6">
+            <h2 class="font-bold text-lg mb-4 text-gray-700 border-b pb-2">步驟 1：貼上 LINE 訂單</h2>
+            <textarea 
+                v-model="rawText" 
+                rows="6" 
+                class="w-full p-3 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition text-sm font-mono"
+                placeholder="請直接把 LINE 收到的整串訂單訊息貼在這裡..."
+                @input="parseOrder"
+            ></textarea>
+        </div>
+
+        <!-- 步驟 2：解析預覽區 (有資料才會顯示) -->
+        <div v-if="parsedData.valid" class="bg-white rounded-xl shadow-lg p-6 mb-6 border-l-8 border-blue-500 animate-pulse-once">
+            <h2 class="font-bold text-lg mb-4 text-gray-700 border-b pb-2">步驟 2：確認解析資料</h2>
+            
+            <!-- 客戶資料 -->
+            <div class="grid grid-cols-2 gap-4 mb-4">
+                <div>
+                    <label class="text-xs text-gray-500 block mb-1">訂購人</label>
+                    <input v-model="parsedData.name" class="w-full font-bold text-gray-800 bg-gray-100 rounded px-2 py-1 border-none focus:ring-1 focus:ring-blue-500">
+                </div>
+                <div>
+                    <label class="text-xs text-gray-500 block mb-1">電話</label>
+                    <input v-model="parsedData.phone" class="w-full font-bold text-gray-800 bg-gray-100 rounded px-2 py-1 border-none focus:ring-1 focus:ring-blue-500">
+                </div>
+            </div>
+            
+            <!-- 商品明細預覽 -->
+            <div class="mb-4">
+                <label class="text-xs text-gray-500 block mb-1">商品明細 (系統已自動拆解)</label>
+                <div class="text-xs text-gray-600 bg-gray-50 p-3 rounded border border-gray-200 whitespace-pre-wrap leading-relaxed">
+                    {{ parsedData.itemsPreview }}
+                </div>
+            </div>
+
+            <!-- 總金額 -->
+            <div class="flex justify-between items-center bg-blue-50 p-4 rounded-lg">
+                <span class="text-sm font-bold text-blue-800">訂單總金額</span>
+                <div class="flex items-center">
+                    <span class="text-blue-600 mr-1 font-bold">$</span>
+                    <input v-model="parsedData.totalPrice" type="number" class="font-bold text-2xl text-blue-700 w-28 text-right bg-transparent border-b border-blue-300 focus:border-blue-500 outline-none">
+                </div>
+            </div>
+        </div>
+
+        <!-- 步驟 3：送出按鈕 -->
+        <div v-if="parsedData.valid">
+            <button 
+                @click="submitToSheet" 
+                :disabled="isSubmitting"
+                class="w-full py-4 rounded-xl font-bold text-white shadow-xl transition-all flex items-center justify-center space-x-2 text-lg transform active:scale-95"
+                :class="isSubmitting ? 'bg-gray-500 cursor-wait' : 'bg-green-600 hover:bg-green-700'"
+            >
+                <span v-if="isSubmitting">🔄 正在寫入資料庫...</span>
+                <span v-else>✅ 確認無誤，歸檔！</span>
+            </button>
+        </div>
+
+    </div>
+
+    <script>
+        const { createApp, ref } = Vue;
+
+        // =======================================================================
+        // ★★★ 設定區：請填入 Sheet B (老闆戰情室) 的 API 網址 ★★★
+        // =======================================================================
+        const API_URL = "https://script.google.com/macros/s/AKfycbyehiEmPkwRyJMVod5k9C2EQySbnz0vQu0ouIV8tuPzfCoUu27ZwUG3CzwnxVIQQvQ/exec"; 
+
+        createApp({
+            setup() {
+                const rawText = ref("");
+                const isSubmitting = ref(false);
+                const parsedData = ref({
+                    valid: false,
+                    name: "",
+                    phone: "",
+                    address: "",
+                    totalPrice: 0,
+                    items: [], // 這是要送給後端的結構化陣列
+                    itemsPreview: "" // 這是給老闆看的文字預覽
+                });
+
+                // 解析訂單邏輯 (針對 v4.7 版前台輸出的格式)
+                const parseOrder = () => {
+                    const text = rawText.value;
+                    if (!text) {
+                        parsedData.value.valid = false;
+                        return;
+                    }
+
+                    // 1. 抓取基本資料 (Regex)
+                    const nameMatch = text.match(/訂購人：(.*)/);
+                    const phoneMatch = text.match(/電話：(.*)/);
+                    const addrMatch = text.match(/取貨\/備註：(.*)/); // 抓取 "取貨/備註：" 後面的文字
+                    // 抓取金額，並移除逗號 (例如 1,200 -> 1200)
+                    const totalMatch = text.match(/總金額：\$([\d,]+)/); 
+
+                    // 2. 抓取並拆解商品明細
+                    // 格式範例: 1. 麻油雞湯 [400g] x 2 = $160
+                    const items = [];
+                    let itemsPreviewStr = "";
+                    
+                    // 抓取虛線中間的區塊
+                    const parts = text.split('-------------------');
+                    if (parts.length >= 3) {
+                        // 通常明細在第 2 個區塊 (index 2)
+                        const lines = parts[2].trim().split('\n');
+                        
+                        lines.forEach(line => {
+                            // Regex: 抓取 "數字. 品名 [規格] x 數量 = $金額"
+                            const itemMatch = line.match(/^\d+\.\s+(.*?)\s+x\s+(\d+)\s+=\s+\$([\d,]+)/);
+                            
+                            if (itemMatch) {
+                                // itemMatch[1] 是 "麻油雞湯 [400g]"
+                                let name = itemMatch[1];
+                                let spec = "";
+                                
+                                // 嘗試把 [規格] 分離出來
+                                const specMatch = name.match(/(.*)\s+\[(.*)\]/);
+                                if (specMatch) {
+                                    name = specMatch[1].trim();
+                                    spec = specMatch[2].trim();
+                                }
+
+                                const qty = parseInt(itemMatch[2]);
+                                const subtotal = parseInt(itemMatch[3].replace(/,/g, ''));
+                                const unitPrice = subtotal / qty;
+
+                                items.push({
+                                    name: name,
+                                    spec: spec,
+                                    qty: qty,
+                                    price: unitPrice
+                                });
+                                itemsPreviewStr += `• ${name} (${spec}) - ${qty}個\n`;
+                            }
+                        });
+                    }
+
+                    // 更新解析結果
+                    parsedData.value = {
+                        valid: nameMatch && items.length > 0, // 必須要有名字和至少一個商品
+                        name: nameMatch ? nameMatch[1].trim() : "",
+                        phone: phoneMatch ? phoneMatch[1].trim() : "",
+                        address: addrMatch ? addrMatch[1].trim() : "",
+                        totalPrice: totalMatch ? parseInt(totalMatch[1].replace(/,/g, '')) : 0,
+                        items: items,
+                        itemsPreview: itemsPreviewStr || "無法自動解析商品，請檢查格式是否正確"
+                    };
+                };
+
+                // 送出資料到 Google Sheet
+                const submitToSheet = async () => {
+                    if (!API_URL || API_URL.includes("請填入")) {
+                        return alert("請先在程式碼第 88 行填入 API 網址！");
+                    }
+                    
+                    isSubmitting.value = true;
+
+                    const payload = {
+                        name: parsedData.value.name,
+                        phone: parsedData.value.phone,
+                        address: parsedData.value.address,
+                        totalPrice: parsedData.value.totalPrice,
+                        items: parsedData.value.items, // 傳送結構化陣列
+                        rawText: rawText.value
+                    };
+
+                    try {
+                        const response = await fetch(API_URL, {
+                            method: "POST",
+                            body: JSON.stringify(payload)
+                        });
+                        
+                        const result = await response.json();
+                        
+                        if (result.status === 'success') {
+                            alert(`🎉 歸檔成功！\n訂單編號：${result.orderId}\n\n請記得去 Sheet B 的「Product_Cost」填寫商品成本，利潤才會算出來喔！`);
+                            // 清空表單
+                            rawText.value = ""; 
+                            parsedData.value.valid = false;
+                        } else {
+                            throw new Error(result.message);
+                        }
+
+                    } catch (error) {
+                        console.error(error);
+                        alert("連線發生錯誤，請檢查 API 網址或網路狀態。");
+                    } finally {
+                        isSubmitting.value = false;
+                    }
+                };
+
+                return {
+                    rawText,
+                    apiUrl: API_URL,
+                    isSubmitting,
+                    parsedData,
+                    parseOrder,
+                    submitToSheet
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
