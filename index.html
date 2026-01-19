@@ -17,7 +17,7 @@
         <div class="text-white mb-6 flex justify-between items-end">
             <div>
                 <h1 class="text-2xl font-bold">📋 訂單快速歸檔</h1>
-                <p class="text-gray-400 text-sm">ERP v1.0</p>
+                <p class="text-gray-400 text-sm">ERP v1.1 (含日期解析)</p>
             </div>
             <div class="text-right">
                 <!-- 顯示連線狀態 -->
@@ -52,6 +52,12 @@
                     <label class="text-xs text-gray-500 block mb-1">電話</label>
                     <input v-model="parsedData.phone" class="w-full font-bold text-gray-800 bg-gray-100 rounded px-2 py-1 border-none focus:ring-1 focus:ring-blue-500">
                 </div>
+            </div>
+
+            <!-- ★★★ 新增：下單時間 ★★★ -->
+            <div class="mb-4">
+                <label class="text-xs text-gray-500 block mb-1">下單日期 (自動解析)</label>
+                <input v-model="parsedData.orderDate" class="w-full font-bold text-gray-800 bg-gray-100 rounded px-2 py-1 border-none focus:ring-1 focus:ring-blue-500" placeholder="YYYY/MM/DD">
             </div>
             
             <!-- 商品明細預覽 -->
@@ -93,7 +99,7 @@
         // =======================================================================
         // ★★★ 設定區：請填入 Sheet B (老闆戰情室) 的 API 網址 ★★★
         // =======================================================================
-        const API_URL = "https://script.google.com/macros/s/AKfycbyehiEmPkwRyJMVod5k9C2EQySbnz0vQu0ouIV8tuPzfCoUu27ZwUG3CzwnxVIQQvQ/exec"; 
+        const API_URL = "https://script.google.com/macros/library/d/1so7tA0x17HLtVIlf7W2ABUh2ekIcqpMQ2KAKB0AI6WIT_WQ-6LLORWKr/2"; 
 
         createApp({
             setup() {
@@ -104,6 +110,7 @@
                     name: "",
                     phone: "",
                     address: "",
+                    orderDate: "", // 新增：下單時間
                     totalPrice: 0,
                     items: [], // 這是要送給後端的結構化陣列
                     itemsPreview: "" // 這是給老闆看的文字預覽
@@ -120,19 +127,20 @@
                     // 1. 抓取基本資料 (Regex)
                     const nameMatch = text.match(/訂購人：(.*)/);
                     const phoneMatch = text.match(/電話：(.*)/);
-                    const addrMatch = text.match(/取貨\/備註：(.*)/); // 抓取 "取貨/備註：" 後面的文字
-                    // 抓取金額，並移除逗號 (例如 1,200 -> 1200)
-                    const totalMatch = text.match(/總金額：\$([\d,]+)/); 
+                    const addrMatch = text.match(/取貨\/備註：(.*)/);
+                    const totalMatch = text.match(/總金額：\$([\d,]+)/);
+                    
+                    // ★★★ 新增：抓取下單日期 ★★★
+                    // 前台格式範例：【團購訂單 2023/10/25】
+                    const dateMatch = text.match(/【團購訂單\s+(.*?)】/);
 
                     // 2. 抓取並拆解商品明細
-                    // 格式範例: 1. 麻油雞湯 [400g] x 2 = $160
                     const items = [];
                     let itemsPreviewStr = "";
                     
                     // 抓取虛線中間的區塊
                     const parts = text.split('-------------------');
                     if (parts.length >= 3) {
-                        // 通常明細在第 2 個區塊 (index 2)
                         const lines = parts[2].trim().split('\n');
                         
                         lines.forEach(line => {
@@ -168,10 +176,11 @@
 
                     // 更新解析結果
                     parsedData.value = {
-                        valid: nameMatch && items.length > 0, // 必須要有名字和至少一個商品
+                        valid: nameMatch && items.length > 0,
                         name: nameMatch ? nameMatch[1].trim() : "",
                         phone: phoneMatch ? phoneMatch[1].trim() : "",
                         address: addrMatch ? addrMatch[1].trim() : "",
+                        orderDate: dateMatch ? dateMatch[1] : "", // 自動填入解析到的時間
                         totalPrice: totalMatch ? parseInt(totalMatch[1].replace(/,/g, '')) : 0,
                         items: items,
                         itemsPreview: itemsPreviewStr || "無法自動解析商品，請檢查格式是否正確"
@@ -181,7 +190,7 @@
                 // 送出資料到 Google Sheet
                 const submitToSheet = async () => {
                     if (!API_URL || API_URL.includes("請填入")) {
-                        return alert("請先在程式碼第 88 行填入 API 網址！");
+                        return alert("請先在程式碼第 95 行填入 API 網址！");
                     }
                     
                     isSubmitting.value = true;
@@ -190,8 +199,9 @@
                         name: parsedData.value.name,
                         phone: parsedData.value.phone,
                         address: parsedData.value.address,
+                        orderDate: parsedData.value.orderDate, // 新增：傳送下單時間
                         totalPrice: parsedData.value.totalPrice,
-                        items: parsedData.value.items, // 傳送結構化陣列
+                        items: parsedData.value.items,
                         rawText: rawText.value
                     };
 
@@ -205,7 +215,6 @@
                         
                         if (result.status === 'success') {
                             alert(`🎉 歸檔成功！\n訂單編號：${result.orderId}\n\n請記得去 Sheet B 的「Product_Cost」填寫商品成本，利潤才會算出來喔！`);
-                            // 清空表單
                             rawText.value = ""; 
                             parsedData.value.valid = false;
                         } else {
