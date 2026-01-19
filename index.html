@@ -17,7 +17,7 @@
         <div class="text-white mb-6 flex justify-between items-end">
             <div>
                 <h1 class="text-2xl font-bold">📋 訂單快速歸檔</h1>
-                <p class="text-gray-400 text-sm">ERP v1.1 (含日期解析)</p>
+                <p class="text-gray-400 text-sm">ERP v1.2 (格式優化版)</p>
             </div>
             <div class="text-right">
                 <!-- 顯示連線狀態 -->
@@ -49,14 +49,14 @@
                     <input v-model="parsedData.name" class="w-full font-bold text-gray-800 bg-gray-100 rounded px-2 py-1 border-none focus:ring-1 focus:ring-blue-500">
                 </div>
                 <div>
-                    <label class="text-xs text-gray-500 block mb-1">電話</label>
+                    <label class="text-xs text-gray-500 block mb-1">電話 (已格式化)</label>
                     <input v-model="parsedData.phone" class="w-full font-bold text-gray-800 bg-gray-100 rounded px-2 py-1 border-none focus:ring-1 focus:ring-blue-500">
                 </div>
             </div>
 
             <!-- ★★★ 新增：下單時間 ★★★ -->
             <div class="mb-4">
-                <label class="text-xs text-gray-500 block mb-1">下單日期 (自動解析)</label>
+                <label class="text-xs text-gray-500 block mb-1">下單日期 (自動補零)</label>
                 <input v-model="parsedData.orderDate" class="w-full font-bold text-gray-800 bg-gray-100 rounded px-2 py-1 border-none focus:ring-1 focus:ring-blue-500" placeholder="YYYY/MM/DD">
             </div>
             
@@ -130,9 +130,43 @@
                     const addrMatch = text.match(/取貨\/備註：(.*)/);
                     const totalMatch = text.match(/總金額：\$([\d,]+)/);
                     
-                    // ★★★ 新增：抓取下單日期 ★★★
-                    // 前台格式範例：【團購訂單 2023/10/25】
+                    // ★★★ 優化：處理電話格式 (09xx-xxx-xxx) ★★★
+                    // 這樣 Google Sheet 就不會把開頭的 0 吃掉
+                    let formattedPhone = "";
+                    if (phoneMatch) {
+                        let rawPhone = phoneMatch[1].trim();
+                        // 移除所有非數字
+                        let cleanPhone = rawPhone.replace(/[^\d]/g, '');
+                        // 如果是標準 10 碼手機號
+                        if (cleanPhone.length === 10 && cleanPhone.startsWith('09')) {
+                            formattedPhone = `${cleanPhone.slice(0,4)}-${cleanPhone.slice(4,7)}-${cleanPhone.slice(7)}`;
+                        } else {
+                            formattedPhone = rawPhone; // 其他狀況維持原樣
+                        }
+                    }
+
+                    // ★★★ 優化：抓取並格式化下單日期 (YYYY/MM/DD) ★★★
+                    // 前台格式範例：【團購訂單 2026/1/18】 -> 轉成 2026/01/18
                     const dateMatch = text.match(/【團購訂單\s+(.*?)】/);
+                    let formattedDate = "";
+                    
+                    if (dateMatch) {
+                        let rawDate = dateMatch[1].trim();
+                        try {
+                            const d = new Date(rawDate);
+                            if (!isNaN(d.getTime())) {
+                                const y = d.getFullYear();
+                                // 月份和日期補零
+                                const m = (d.getMonth() + 1).toString().padStart(2, '0');
+                                const day = d.getDate().toString().padStart(2, '0');
+                                formattedDate = `${y}/${m}/${day}`;
+                            } else {
+                                formattedDate = rawDate;
+                            }
+                        } catch (e) {
+                            formattedDate = rawDate;
+                        }
+                    }
 
                     // 2. 抓取並拆解商品明細
                     const items = [];
@@ -178,9 +212,9 @@
                     parsedData.value = {
                         valid: nameMatch && items.length > 0,
                         name: nameMatch ? nameMatch[1].trim() : "",
-                        phone: phoneMatch ? phoneMatch[1].trim() : "",
+                        phone: formattedPhone, // 使用格式化後的電話
                         address: addrMatch ? addrMatch[1].trim() : "",
-                        orderDate: dateMatch ? dateMatch[1] : "", // 自動填入解析到的時間
+                        orderDate: formattedDate, // 使用格式化後的日期
                         totalPrice: totalMatch ? parseInt(totalMatch[1].replace(/,/g, '')) : 0,
                         items: items,
                         itemsPreview: itemsPreviewStr || "無法自動解析商品，請檢查格式是否正確"
