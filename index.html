@@ -21,7 +21,7 @@
             </div>
             <div class="text-right">
                 <!-- 顯示連線狀態 -->
-                <span class="text-xs bg-green-600 px-2 py-1 rounded text-white" v-if="apiUrl && !apiUrl.includes('請填入')">已連線後台</span>
+                <span class="text-xs bg-green-600 px-2 py-1 rounded text-white" v-if="apiUrl && !apiUrl.includes('請填入')">已連線後台｜需通行碼</span>
                 <span class="text-xs bg-red-600 px-2 py-1 rounded text-white" v-else>⚠️ 未設定 API</span>
             </div>
         </div>
@@ -79,12 +79,24 @@
         </div>
 
         <!-- 步驟 3：送出按鈕 -->
-        <div v-if="parsedData.valid">
+        <div v-if="parsedData.valid" class="bg-white rounded-xl shadow-lg p-6">
+            <h2 class="font-bold text-lg mb-4 text-gray-700 border-b pb-2">步驟 3：輸入老闆通行碼並送出</h2>
+            <div class="mb-4">
+                <label class="text-xs text-gray-500 block mb-1">老闆通行碼</label>
+                <input
+                    v-model="ownerPasscode"
+                    type="password"
+                    autocomplete="off"
+                    class="w-full font-bold text-gray-800 bg-gray-100 rounded px-3 py-2 border border-gray-200 focus:ring-2 focus:ring-green-500 outline-none"
+                    placeholder="請輸入後台寫入通行碼"
+                >
+                <p class="text-xs text-gray-400 mt-2">通行碼只會隨本次送單送到後台，不會存在瀏覽器。</p>
+            </div>
             <button 
                 @click="submitToSheet" 
-                :disabled="isSubmitting"
+                :disabled="isSubmitting || !ownerPasscode.trim()"
                 class="w-full py-4 rounded-xl font-bold text-white shadow-xl transition-all flex items-center justify-center space-x-2 text-lg transform active:scale-95"
-                :class="isSubmitting ? 'bg-gray-500 cursor-wait' : 'bg-green-600 hover:bg-green-700'"
+                :class="isSubmitting || !ownerPasscode.trim() ? 'bg-gray-500 cursor-not-allowed' : 'bg-green-600 hover:bg-green-700'"
             >
                 <span v-if="isSubmitting">🔄 正在寫入資料庫...</span>
                 <span v-else>✅ 確認無誤，歸檔！</span>
@@ -105,6 +117,7 @@
             setup() {
                 const rawText = ref("");
                 const isSubmitting = ref(false);
+                const ownerPasscode = ref("");
                 const parsedData = ref({
                     valid: false,
                     name: "",
@@ -226,6 +239,9 @@
                     if (!API_URL || API_URL.includes("請填入")) {
                         return alert("請先在程式碼第 95 行填入 API 網址！");
                     }
+                    if (!ownerPasscode.value.trim()) {
+                        return alert("請先輸入老闆通行碼。");
+                    }
                     
                     isSubmitting.value = true;
 
@@ -236,7 +252,8 @@
                         orderDate: parsedData.value.orderDate, // 新增：傳送下單時間
                         totalPrice: parsedData.value.totalPrice,
                         items: parsedData.value.items,
-                        rawText: rawText.value
+                        rawText: rawText.value,
+                        ownerPasscode: ownerPasscode.value
                     };
 
                     try {
@@ -251,8 +268,11 @@
                             alert(`🎉 歸檔成功！\n訂單編號：${result.orderId}\n\n請記得去 Sheet B 的「Product_Cost」填寫商品成本，利潤才會算出來喔！`);
                             rawText.value = ""; 
                             parsedData.value.valid = false;
+                        } else if (result.code === 'UNAUTHORIZED') {
+                            alert("🔒 老闆通行碼錯誤，這筆訂單沒有寫入，請重新輸入後再送出。");
+                            ownerPasscode.value = "";
                         } else {
-                            throw new Error(result.message);
+                            throw new Error(result.message || "後端回傳失敗");
                         }
 
                     } catch (error) {
@@ -267,6 +287,7 @@
                     rawText,
                     apiUrl: API_URL,
                     isSubmitting,
+                    ownerPasscode,
                     parsedData,
                     parseOrder,
                     submitToSheet
